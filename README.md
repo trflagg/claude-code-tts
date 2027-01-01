@@ -9,6 +9,8 @@ Automatic TTS (text-to-speech) integration for Claude Code using the [Kokoro TTS
 - **Non-Blocking**: Audio plays in the background without interfering with your workflow
 - **Clean Speech**: Automatically strips markdown and technical formatting for clear audio
 - **TTS Summary Mode**: Optional summary extraction for concise audio feedback
+- **Hands-Free Mode**: Optionally hear whole replies, written for listening
+- **`/tts` Command**: Turn speech on or off and switch modes from Claude Code
 - **Audio Ducking** (macOS): Automatically lowers Apple Music volume while TTS speaks, like Google Maps in CarPlay
 
 ## What's Included
@@ -147,6 +149,23 @@ Audio ducking automatically lowers your music volume when TTS speaks, then resto
 
 **Note:** Audio ducking currently supports Apple Music on macOS. It uses AppleScript to control the app's volume directly, so other audio (including TTS) remains at full volume.
 
+### The `/tts` Command
+
+| Command | Effect |
+|---------|--------|
+| `/tts on` / `/tts off` | Turn speech on or off, keeping the current mode |
+| `/tts summary` | Speak only the short summary at the end of each reply (default) |
+| `/tts handsfree` | Speak whole replies, and ask Claude to write them for listening |
+| `/tts status` | Show the current setting |
+| `/tts` | Flip between on and off |
+
+Choosing a mode also turns speech on. Only one mode can be active, because the
+mode is a single value in `~/.claude/tts-mode`. The setting applies to every
+Claude Code session.
+
+While speech is on, the UserPromptSubmit hook adds a short note to each prompt
+telling Claude how to write its reply for the current mode.
+
 ### TTS Summary Mode
 
 The installer automatically adds TTS summary instructions to `~/.claude/CLAUDE.md`. This enables Claude to provide concise, spoken summaries at the end of each response.
@@ -171,12 +190,8 @@ The hook automatically detects and reads only the summary portion, providing sho
 
 ### Audio cuts off mid-sentence?
 
-Increase the character limit in the hook (default: 5000 characters):
-
-```bash
-# In tts-stop-hook.sh
-' | head -c 10000)  # Increased to 10000
-```
+Increase `MAX_CHARS` in `tts-stop-hook.sh` (default: 5000 characters, or 20000
+in hands-free mode).
 
 ### Audio continues after interruption?
 
@@ -247,7 +262,10 @@ claude-code-tts/
 │   ├── tts-stop-hook.sh           # Main TTS playback hook
 │   ├── tts-pretooluse-hook.sh     # PreToolUse narration hook
 │   ├── tts-interrupt-hook.sh      # Interrupt handler hook
-│   └── tts-session-end-hook.sh    # Session cleanup hook
+│   ├── tts-session-end-hook.sh    # Session cleanup hook
+│   └── tts-toggle.sh              # Script behind the /tts command
+├── commands/
+│   └── tts.md                     # The /tts command
 ├── scripts/                       # Utilities
 │   ├── strip_markdown.py          # Markdown stripping with mistune
 │   └── audio-duck.sh              # Audio ducking helper (macOS)

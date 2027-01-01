@@ -190,11 +190,19 @@ sed_in_place "s|__CLAUDE_TTS_PROJECT_DIR__|$SCRIPT_DIR|g" "$HOOKS_DIR/tts-pretoo
 echo "Creating SessionEnd TTS hook..."
 cp "$SCRIPT_DIR/hooks/tts-session-end-hook.sh" "$HOOKS_DIR/tts-session-end-hook.sh"
 
+# Install the /tts command and the script behind it
+echo "Creating /tts command..."
+COMMANDS_DIR="$HOME/.claude/commands"
+mkdir -p "$COMMANDS_DIR"
+cp "$SCRIPT_DIR/hooks/tts-toggle.sh" "$HOOKS_DIR/tts-toggle.sh"
+cp "$SCRIPT_DIR/commands/tts.md" "$COMMANDS_DIR/tts.md"
+
 # Make hooks executable
 chmod +x "$HOOKS_DIR/tts-stop-hook.sh"
 chmod +x "$HOOKS_DIR/tts-interrupt-hook.sh"
 chmod +x "$HOOKS_DIR/tts-pretooluse-hook.sh"
 chmod +x "$HOOKS_DIR/tts-session-end-hook.sh"
+chmod +x "$HOOKS_DIR/tts-toggle.sh"
 
 # Make audio ducking script executable
 chmod +x "$SCRIPT_DIR/scripts/audio-duck.sh"
@@ -354,6 +362,7 @@ echo "  - Stop hook (TTS playback): ~/.claude/hooks/tts-stop-hook.sh"
 echo "  - PreToolUse hook (TTS narration): ~/.claude/hooks/tts-pretooluse-hook.sh"
 echo "  - UserPromptSubmit hook (TTS interrupt): ~/.claude/hooks/tts-interrupt-hook.sh"
 echo "  - SessionEnd hook (Cleanup): ~/.claude/hooks/tts-session-end-hook.sh"
+echo "  - /tts command (on, off, summary, handsfree): ~/.claude/commands/tts.md"
 echo ""
 echo "Model files location: $MODEL_DIR"
 echo ""

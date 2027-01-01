@@ -1,6 +1,12 @@
 #!/bin/bash
 # Claude Code PreToolUse TTS Hook - Reads text that appears before tool uses
 
+# Mute switch: `/tts off` creates this file, `/tts on` removes it
+if [ -f "$HOME/.claude/tts-muted" ]; then
+  cat >/dev/null
+  exit 0
+fi
+
 # Voice configuration - can be set via KOKORO_VOICE env var in ~/.claude/settings.json
 VOICE="${KOKORO_VOICE:-af_sky}"
 

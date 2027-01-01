@@ -1,6 +1,15 @@
 #!/bin/bash
 # Claude Code TTS Hook - Reads Claude's responses using kokoro-tts
 
+# Mute switch: `/tts off` creates this file, `/tts on` removes it
+if [ -f "$HOME/.claude/tts-muted" ]; then
+  cat >/dev/null
+  exit 0
+fi
+
+# Mode, set by `/tts summary` or `/tts handsfree`
+TTS_MODE=$(cat "$HOME/.claude/tts-mode" 2>/dev/null)
+
 # Voice configuration - can be set via KOKORO_VOICE env var in ~/.claude/settings.json
 VOICE="${KOKORO_VOICE:-af_sky}"
 
@@ -65,8 +74,13 @@ while IFS= read -r line; do
     fi
   fi
 done < <(tail -r "$transcript_path")
-# Truncate to 5000 characters
-claude_response="${claude_response:0:5000}"
+# Truncate to 5000 characters, or 20000 when reading whole replies
+MAX_CHARS=5000
+[ "$TTS_MODE" = "handsfree" ] && MAX_CHARS=20000
+# In summary mode, keep a reply that has a summary whole: the summary comes last
+if [ "$TTS_MODE" = "handsfree" ] || [[ "$claude_response" != *"<!-- TTS_SUMMARY"* ]]; then
+  claude_response="${claude_response:0:$MAX_CHARS}"
+fi
 
 # Debug: Log what was extracted
 echo "[$(date)] Extracted response: $claude_response" >> /tmp/kokoro-hook.log
@@ -76,8 +90,8 @@ if [ -n "$claude_response" ]; then
   echo "[$(date)] Sending to kokoro-tts with $VOICE voice" >> /tmp/kokoro-hook.log
   echo "[$(date)] Response length: ${#claude_response}" >> /tmp/kokoro-hook.log
 
-  # Check if response contains TTS_SUMMARY marker
-  if echo "$claude_response" | grep -q "<!-- TTS_SUMMARY"; then
+  # Check if response contains TTS_SUMMARY marker (hands-free mode ignores it)
+  if [ "$TTS_MODE" != "handsfree" ] && echo "$claude_response" | grep -q "<!-- TTS_SUMMARY"; then
     # Extract only the TTS_SUMMARY content
     # Note: $claude_response is already flattened to a single line by tr '\n' ' ' earlier
     # Uses awk with index() to extract text between markers on a single line
@@ -105,7 +119,7 @@ if [ -n "$claude_response" ]; then
       echo "[$(date)] TTS_SUMMARY marker found but empty, falling back to full response" >> /tmp/kokoro-hook.log
     fi
   else
-    echo "[$(date)] No TTS_SUMMARY found, stripping markdown via strip_markdown.py" >> /tmp/kokoro-hook.log
+    echo "[$(date)] Reading full response, stripping markdown via strip_markdown.py" >> /tmp/kokoro-hook.log
 
     # Strip markdown formatting using mistune Python library
     # Full absolute path ensures script works regardless of current working directory

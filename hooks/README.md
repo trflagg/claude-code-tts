@@ -7,6 +7,7 @@ This directory contains reference copies of the TTS hook scripts that are instal
 - `kokoro-tts-hook.sh` - Main TTS playback hook (Stop event)
 - `tts-pretooluse-hook.sh` - PreToolUse narration hook (PreToolUse event)
 - `tts-interrupt-hook.sh` - Interrupt handler hook (UserPromptSubmit event)
+- `tts-toggle.sh` - Script behind the `/tts` command (on, off, summary, handsfree)
 
 ## Usage
 
