@@ -72,10 +72,54 @@ kokoro-tts --help
 The system uses Claude Code's hook system to automatically:
 
 1. **Capture responses**: When Claude finishes responding, a Stop event triggers
-2. **Extract text**: The hook extracts Claude's text from the conversation transcript
+2. **Get the text**: Claude Code passes the finished reply to the hook
 3. **Process for TTS**: Strips markdown formatting and technical elements
 4. **Play audio**: Streams to kokoro-tts with the af_sky voice
 5. **Handle interruptions**: Kills TTS playback when you submit a new prompt
+
+### Keeping Old Speech Out of New Speech
+
+This fork fixes two bugs that together made several replies play at once.
+
+**Old speech was never stopped.** The hooks ran `pkill kokoro-tts`, which matches
+a program's short name. kokoro-tts is a Python program, and macOS lists it as
+`python`, so nothing matched and the failure was hidden. The hooks now match the
+full command line, including the temporary file being read, so no other Python
+program is affected.
+
+**The previous reply was read again.** Before Claude uses a tool, the PreToolUse
+hook speaks Claude's latest text. It searched backward through the transcript and
+skipped over user messages, so when Claude had not said anything new yet, it
+found the previous reply. Now:
+
+- When you send a message, the UserPromptSubmit hook records the length of the
+  transcript. The PreToolUse hook reads only what was added after that.
+- The Stop hook does not read the transcript. It speaks the
+  `last_assistant_message` that Claude Code passes to it.
+- As a backup, the last text spoken is remembered (as a hash), and the PreToolUse
+  hook will not speak it again.
+
+Stopping speech properly also exposed a volume problem: speech that replaced other
+speech could save the lowered music volume as the original. Only the newest speech
+now restores the volume, and the original is saved once.
+
+#### If a Claude Code update breaks speech
+
+The transcript is Claude Code's internal file, and its format can change without
+notice. These are the parts that depend on Claude Code:
+
+| What we rely on | Used for | If it changes |
+|-----------------|----------|---------------|
+| `last_assistant_message` in the Stop hook input | Final replies | Final replies go silent |
+| Transcript lines with `type: assistant` and `text` or `tool_use` content | Short updates before tool use | Updates go silent |
+| The transcript only ever growing | Finding the current turn | Updates may go silent |
+
+Each is meant to fail silent rather than repeat old text. To investigate, look at
+`/tmp/kokoro-hook.log`, which records the input each hook received and why it
+skipped speaking. This was last checked with Claude Code 2.1.358.
+
+Speech is shared by every session on the computer, so a new reply or message in
+one session stops speech from another.
 
 ## Configuration
 

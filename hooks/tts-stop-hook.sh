@@ -10,6 +10,11 @@ fi
 # Mode, set by `/tts summary` or `/tts handsfree`
 TTS_MODE=$(cat "$HOME/.claude/tts-mode" 2>/dev/null)
 
+# Matches the speaker by its full command line. macOS lists it as "python", so
+# matching the name "kokoro-tts" finds nothing. Starting at ^ keeps this from
+# matching a shell or editor that merely mentions kokoro-tts.
+SPEAKER='^[^ ]*[Pp]ython[^ ]* [^ ]*/kokoro-tts /tmp/kokoro-'
+
 # Voice configuration - can be set via KOKORO_VOICE env var in ~/.claude/settings.json
 VOICE="${KOKORO_VOICE:-af_sky}"
 
@@ -21,59 +26,25 @@ AUDIO_DUCK_SCRIPT="__CLAUDE_TTS_PROJECT_DIR__/scripts/audio-duck.sh"
 # Debug logging
 echo "[$(date)] Kokoro TTS hook triggered" >> /tmp/kokoro-hook.log
 
-# Small delay to avoid race condition where transcript isn't fully written yet
-sleep 1
-
 # Read the hook input JSON from stdin
 input=$(cat)
 
 # Debug: Log the input
 echo "[$(date)] Hook input: $input" >> /tmp/kokoro-hook.log
 
-# Extract the transcript path
-transcript_path=$(echo "$input" | jq -r '.transcript_path')
+# Claude Code passes the finished reply directly, so there is no need to search
+# the transcript, where an older reply could be picked up by mistake
+last_message=$(echo "$input" | jq -r '.last_assistant_message // empty')
 
-# Debug: Log the transcript path
-echo "[$(date)] Transcript path: $transcript_path" >> /tmp/kokoro-hook.log
-
-# Expand tilde to home directory if present
-transcript_path="${transcript_path/#\~/$HOME}"
-
-# Check if transcript file exists
-if [ ! -f "$transcript_path" ]; then
-  echo "[$(date)] Transcript file not found: $transcript_path" >> /tmp/kokoro-hook.log
-  exit 0
+# Remember this reply so the PreToolUse hook never repeats it. The text is cut to
+# the same length as in that hook, so the hashes match.
+if [ -n "$last_message" ]; then
+  echo "${last_message:0:5000}" | md5sum | awk '{print $1}' > /tmp/kokoro-pretool-last-hash.txt
 fi
 
-# Extract Claude's last response from the transcript
-# Loop through messages in reverse to find text that appears AFTER tool uses completed
-# This prevents reading text that PreToolUse hook already played
-# NOTE: Using process substitution < <(tail -r ...) instead of pipe to avoid subshell variable scope issues
-# Using tail -r instead of tac for macOS compatibility
-seen_tool_result=0
-claude_response=""
-while IFS= read -r line; do
-  message_type=$(echo "$line" | jq -r '.type' 2>/dev/null)
+# The steps below expect a single line
+claude_response=$(echo "$last_message" | tr '\n' ' ')
 
-  # Once we see a tool_result, we know tools have been used
-  if [ "$message_type" = "tool_result" ]; then
-    seen_tool_result=1
-  fi
-
-  # Look for assistant text messages
-  if [ "$message_type" = "assistant" ]; then
-    TEXT=$(echo "$line" | jq -r '.message.content[]? | select(.type == "text") | .text' 2>/dev/null | tr '\n' ' ')
-
-    # Only use text if we haven't seen any tool_results yet (meaning this is final response after tools)
-    # OR if we never saw tool_results (meaning no tools were used)
-    if [ -n "$TEXT" ]; then
-      if [ "$seen_tool_result" != "1" ]; then
-        claude_response="$TEXT"
-        break
-      fi
-    fi
-  fi
-done < <(tail -r "$transcript_path")
 # Truncate to 5000 characters, or 20000 when reading whole replies
 MAX_CHARS=5000
 [ "$TTS_MODE" = "handsfree" ] && MAX_CHARS=20000
@@ -128,9 +99,13 @@ if [ -n "$claude_response" ]; then
 
   echo "[$(date)] Final response for TTS (length: ${#claude_response})" >> /tmp/kokoro-hook.log
 
+  # Claim the audio before stopping the old speaker, so the old speaker's watcher
+  # does not turn the music back up while the new one talks
+  echo "starting" > /tmp/kokoro-owner
+
   # Kill any existing TTS processes to prevent overlapping audio
   # This ensures the final response "wins" over any PreToolUse audio still playing
-  if pkill -9 kokoro-tts 2>/dev/null; then
+  if pkill -9 -f "$SPEAKER" 2>/dev/null; then
     echo "[$(date)] Killed existing kokoro-tts process" >> /tmp/kokoro-hook.log
   fi
 
@@ -149,6 +124,7 @@ if [ -n "$claude_response" ]; then
   # Run kokoro-tts in background and capture PID for audio ducking restore
   kokoro-tts "$tmpfile" --voice "$VOICE" --stream --model "MODEL_PATH_PLACEHOLDER/kokoro-v1.0.onnx" --voices "MODEL_PATH_PLACEHOLDER/voices-v1.0.bin" >>/tmp/kokoro-hook.log 2>&1 &
   TTS_PID=$!
+  echo "$TTS_PID" > /tmp/kokoro-owner
   echo "[$(date)] Started kokoro-tts with PID: $TTS_PID" >> /tmp/kokoro-hook.log
 
   # In background: wait for TTS to finish, then restore audio volume
@@ -157,8 +133,11 @@ if [ -n "$claude_response" ]; then
       while kill -0 "$TTS_PID" 2>/dev/null; do
         sleep 0.5
       done
-      echo "[$(date)] TTS finished, restoring audio" >> /tmp/kokoro-hook.log
-      "$AUDIO_DUCK_SCRIPT" restore
+      # Newer speech may have taken over; then it restores the audio instead
+      if [ "$(cat /tmp/kokoro-owner 2>/dev/null)" = "$TTS_PID" ]; then
+        echo "[$(date)] TTS finished, restoring audio" >> /tmp/kokoro-hook.log
+        "$AUDIO_DUCK_SCRIPT" restore
+      fi
     ) &
   fi
 else

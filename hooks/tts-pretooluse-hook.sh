@@ -7,6 +7,11 @@ if [ -f "$HOME/.claude/tts-muted" ]; then
   exit 0
 fi
 
+# Matches the speaker by its full command line. macOS lists it as "python", so
+# matching the name "kokoro-tts" finds nothing. Starting at ^ keeps this from
+# matching a shell or editor that merely mentions kokoro-tts.
+SPEAKER='^[^ ]*[Pp]ython[^ ]* [^ ]*/kokoro-tts /tmp/kokoro-'
+
 # Voice configuration - can be set via KOKORO_VOICE env var in ~/.claude/settings.json
 VOICE="${KOKORO_VOICE:-af_sky}"
 
@@ -42,6 +47,17 @@ if [ ! -f "$transcript_path" ]; then
   exit 0
 fi
 
+# The UserPromptSubmit hook records how long the transcript was when the user last
+# sent a message. Reading only what came after it means an older reply can never
+# be picked up. With no record, stay silent rather than risk repeating one.
+session_id=$(echo "$input" | jq -r '.session_id')
+turn_start=$(cat "/tmp/kokoro-turn-start.$session_id" 2>/dev/null)
+if ! [[ "$turn_start" =~ ^[0-9]+$ ]]; then
+  echo "[$(date)] Skipping - no record of where this turn starts" >> /tmp/kokoro-hook.log
+  exit 0
+fi
+current_turn() { tail -c "+$((turn_start + 1))" "$transcript_path"; }
+
 # Check if this is the first tool_use in the current message
 # Extract the first tool_use_id from the last assistant message
 # NOTE: Using process substitution < <(tail -r ...) instead of pipe to avoid subshell variable scope issues
@@ -52,7 +68,7 @@ while IFS= read -r line; do
     first_tool_use_id=$(echo "$line" | jq -r '.message.content[] | select(.type == "tool_use") | .id' 2>/dev/null | head -1)
     break
   fi
-done < <(tail -r "$transcript_path")
+done < <(current_turn | tail -r)
 
 echo "[$(date)] First tool_use_id in message: $first_tool_use_id" >> /tmp/kokoro-hook.log
 
@@ -97,7 +113,7 @@ while IFS= read -r line; do
       fi
     fi
   fi
-done < <(tail -r "$transcript_path")
+done < <(current_turn | tail -r)
 # Truncate to 5000 characters
 claude_response="${claude_response:0:5000}"
 
@@ -144,9 +160,13 @@ if [ -n "$claude_response" ] && [ ${#claude_response} -gt 10 ]; then
   chmod 600 "$tmpfile"
   echo "$claude_response" > "$tmpfile"
 
+  # Claim the audio before stopping the old speaker, so the old speaker's watcher
+  # does not turn the music back up while the new one talks
+  echo "starting" > /tmp/kokoro-owner
+
   # Kill any existing TTS processes to prevent overlapping audio
   # This ensures new narration doesn't overlap with previous TTS still playing
-  if pkill -9 kokoro-tts 2>/dev/null; then
+  if pkill -9 -f "$SPEAKER" 2>/dev/null; then
     echo "[$(date)] Killed existing kokoro-tts process" >> /tmp/kokoro-hook.log
   fi
 
@@ -159,6 +179,7 @@ if [ -n "$claude_response" ] && [ ${#claude_response} -gt 10 ]; then
   # Run kokoro-tts in background and capture PID for audio ducking restore
   kokoro-tts "$tmpfile" --voice "$VOICE" --stream --model "MODEL_PATH_PLACEHOLDER/kokoro-v1.0.onnx" --voices "MODEL_PATH_PLACEHOLDER/voices-v1.0.bin" >>/tmp/kokoro-hook.log 2>&1 &
   TTS_PID=$!
+  echo "$TTS_PID" > /tmp/kokoro-owner
   echo "[$(date)] Started kokoro-tts with PID: $TTS_PID" >> /tmp/kokoro-hook.log
 
   # In background: wait for TTS to finish, then restore audio volume
@@ -167,8 +188,11 @@ if [ -n "$claude_response" ] && [ ${#claude_response} -gt 10 ]; then
       while kill -0 "$TTS_PID" 2>/dev/null; do
         sleep 0.5
       done
-      echo "[$(date)] TTS finished, restoring audio" >> /tmp/kokoro-hook.log
-      "$AUDIO_DUCK_SCRIPT" restore
+      # Newer speech may have taken over; then it restores the audio instead
+      if [ "$(cat /tmp/kokoro-owner 2>/dev/null)" = "$TTS_PID" ]; then
+        echo "[$(date)] TTS finished, restoring audio" >> /tmp/kokoro-hook.log
+        "$AUDIO_DUCK_SCRIPT" restore
+      fi
     ) &
   fi
 else

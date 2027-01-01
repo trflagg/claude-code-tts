@@ -6,6 +6,11 @@
 # ~/.claude/tts-mode   holds one word, summary or handsfree, so the two modes
 #                      can never both be active. Missing means summary.
 
+# Matches the speaker by its full command line. macOS lists it as "python", so
+# matching the name "kokoro-tts" finds nothing. Starting at ^ keeps this from
+# matching a shell or editor that merely mentions kokoro-tts.
+SPEAKER='^[^ ]*[Pp]ython[^ ]* [^ ]*/kokoro-tts /tmp/kokoro-'
+
 MUTE_FILE="$HOME/.claude/tts-muted"
 MODE_FILE="$HOME/.claude/tts-mode"
 
@@ -28,7 +33,7 @@ fi
 
 if [ -f "$MUTE_FILE" ]; then
   # Stop anything currently speaking
-  pkill -9 kokoro-tts 2>/dev/null
+  pkill -9 -f "$SPEAKER" 2>/dev/null
   echo "TTS is OFF (when on: $MODE)"
 else
   echo "TTS is ON ($MODE)"

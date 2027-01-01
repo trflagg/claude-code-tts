@@ -146,8 +146,8 @@ The hook requires the Kokoro TTS command-line tool:
 
 The script performs the following steps:
 
-1. **Receives hook input** via stdin with transcript path
-2. **Extracts response text** from the conversation transcript
+1. **Receives hook input** via stdin, including the finished reply
+2. **Takes the response text** from `last_assistant_message` in that input
 3. **Strips markdown formatting** for cleaner speech output
 4. **Streams audio** using `kokoro-tts` with af_sky voice
 5. **Logs execution** to `/tmp/kokoro-hook.log`
@@ -247,11 +247,8 @@ The script performs the following steps:
 2. **Claude responds** with text and/or tool calls
 3. **Stop hook triggers** automatically when response completes (after all tools finish)
 4. **TTS Playback Hook script executes**:
-   - Reads conversation transcript from `~/.claude/projects/.../*.jsonl`
-   - Reads backward through messages until finding tool_result (if tools were used)
-   - Extracts text from first assistant message BEFORE any tool_result (ensures only post-tool text is read)
-   - Skips text that PreToolUse hook already played
-   - Concatenates multiple text blocks into single string
+   - Takes the finished reply from `last_assistant_message` in the hook input
+   - Remembers it, so the PreToolUse hook will not repeat it
    - Strips markdown formatting (code blocks, bold, italic, links, headers, etc.)
    - Truncates to 5000 characters if needed
    - Saves cleaned text to `/tmp/kokoro-input.txt`
@@ -268,7 +265,7 @@ The script performs the following steps:
 2. **User submits the message** (presses Enter)
 3. **UserPromptSubmit hook triggers** immediately
 4. **TTS Interrupt Hook script executes**:
-   - Runs `pkill -9 kokoro-tts` to kill all running TTS processes
+   - Runs `pkill -9 -f` on the full command line to kill all running TTS processes
    - Logs the interrupt action to `/tmp/kokoro-hook.log`
    - Returns immediately (within milliseconds)
 5. **Result**:
@@ -363,7 +360,7 @@ echo "This is a test of the Kokoro TTS system." | kokoro-tts - --voice af_sky --
 echo "This is a very long message that will take several seconds to complete reading aloud so we can test the interrupt functionality properly." | kokoro-tts - --voice af_sky --stream
 
 # In another terminal, kill the process:
-pkill -9 kokoro-tts
+pkill -9 -f '/kokoro-tts /tmp/kokoro-'
 ```
 
 ## Troubleshooting
@@ -704,7 +701,7 @@ Claude Code splits responses into separate JSONL entries for text and tool_use:
 
 **Hook Coordination:**
 - **PreToolUse hook**: Finds the tool_use message, reads backward to extract text from preceding assistant message
-- **Stop hook**: Reads backward until finding tool_result, then extracts text from the first assistant message before tool_result
+- **Stop hook**: Does not read the transcript; it uses `last_assistant_message` from the hook input
 - This prevents both hooks from reading the same text
 
 ### Background Playback

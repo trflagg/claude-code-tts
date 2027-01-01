@@ -28,6 +28,13 @@ is_music_running() {
 }
 
 duck() {
+    # Already ducked by speech that was cut off. Ducking again would save the
+    # lowered volume as if it were the original one.
+    if [ -f "$VOLUME_FILE" ]; then
+        log "Already ducked, keeping the saved volumes"
+        return 0
+    fi
+
     local saved=""
 
     # Duck Apple Music if running
