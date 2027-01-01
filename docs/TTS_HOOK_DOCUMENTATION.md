@@ -360,7 +360,7 @@ echo "This is a test of the Kokoro TTS system." | kokoro-tts - --voice af_sky --
 echo "This is a very long message that will take several seconds to complete reading aloud so we can test the interrupt functionality properly." | kokoro-tts - --voice af_sky --stream
 
 # In another terminal, kill the process:
-pkill -9 -f '/kokoro-tts /tmp/kokoro-'
+pkill -9 -f '/kokoro-tts '
 ```
 
 ## Troubleshooting

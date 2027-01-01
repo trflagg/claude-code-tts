@@ -2,16 +2,11 @@
 # TTS Interrupt Hook - Stops ongoing TTS playback when user submits a new prompt
 # This hook is triggered when the user submits a new message to Claude
 
-# Matches the speaker by its full command line. macOS lists it as "python", so
-# matching the name "kokoro-tts" finds nothing. Starting at ^ keeps this from
-# matching a shell or editor that merely mentions kokoro-tts.
-SPEAKER='^[^ ]*[Pp]ython[^ ]* [^ ]*/kokoro-tts /tmp/kokoro-'
-
-# Audio ducking configuration - restores music volume when TTS is interrupted
-AUDIO_DUCK_SCRIPT="__CLAUDE_TTS_PROJECT_DIR__/scripts/audio-duck.sh"
+# shellcheck source=hooks/tts-common.sh
+. "$(dirname "$0")/tts-common.sh"
 
 # Debug logging
-echo "[$(date)] TTS Interrupt hook triggered - stopping ongoing TTS playback" >> /tmp/kokoro-hook.log
+echo "[$(date)] TTS Interrupt hook triggered" >> /tmp/kokoro-hook.log
 
 # Record how long the transcript is now, so the PreToolUse hook only reads text
 # that Claude writes after this message
@@ -20,23 +15,22 @@ session_id=$(echo "$input" | jq -r '.session_id')
 transcript_path=$(echo "$input" | jq -r '.transcript_path')
 transcript_path="${transcript_path/#\~/$HOME}"
 if [ -f "$transcript_path" ]; then
-  wc -c < "$transcript_path" | tr -d ' ' > "/tmp/kokoro-turn-start.$session_id"
+  turn_start=$(wc -c < "$transcript_path" | tr -d ' ')
+elif [ -n "$transcript_path" ] && [ "$transcript_path" != "null" ]; then
+  turn_start=0  # first message of a session: the file does not exist yet
 else
-  echo 0 > "/tmp/kokoro-turn-start.$session_id"  # first message of a session
+  turn_start=unknown  # the PreToolUse hook stays silent
 fi
+echo "$turn_start" > "/tmp/kokoro-turn-start.$session_id"
 
-# Kill all running kokoro-tts processes and log the result
-if pkill -9 -f "$SPEAKER" 2>/dev/null; then
-  echo "[$(date)] Successfully stopped kokoro-tts process" >> /tmp/kokoro-hook.log
-
-  # Restore audio volume since TTS was interrupted
-  if [ -x "$AUDIO_DUCK_SCRIPT" ]; then
-    echo "[$(date)] Restoring audio after interrupt" >> /tmp/kokoro-hook.log
-    "$AUDIO_DUCK_SCRIPT" restore >/dev/null
-  fi
-else
-  echo "[$(date)] No kokoro-tts process was running" >> /tmp/kokoro-hook.log
-fi
+# Claude Code also runs this hook when a background agent or another session
+# reports in. Nobody asked for quiet then, so let the current speech go on.
+prompt=$(echo "$input" | jq -r '.prompt // empty')
+log "Message starts with: ${prompt:0:60}"
+case "$prompt" in
+  *"<task-notification>"*|*"<agent-message "*) log "Automatic message - not stopping speech" ;;
+  *) silence ;;
+esac
 
 # Tell Claude how to write its reply. Anything printed here is added to the prompt.
 if [ ! -f "$HOME/.claude/tts-muted" ]; then

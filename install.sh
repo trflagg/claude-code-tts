@@ -163,6 +163,11 @@ echo ""
 HOOKS_DIR="$HOME/.claude/hooks"
 mkdir -p "$HOOKS_DIR"
 
+# Create tts-common.sh, which the other hooks load
+cp "$SCRIPT_DIR/hooks/tts-common.sh" "$HOOKS_DIR/tts-common.sh"
+sed_in_place "s|MODEL_PATH_PLACEHOLDER|$MODEL_DIR|g" "$HOOKS_DIR/tts-common.sh"
+sed_in_place "s|__CLAUDE_TTS_PROJECT_DIR__|$SCRIPT_DIR|g" "$HOOKS_DIR/tts-common.sh"
+
 # Create tts-stop-hook.sh by copying from hooks/ directory (single source of truth)
 echo "Creating TTS playback hook..."
 cp "$SCRIPT_DIR/hooks/tts-stop-hook.sh" "$HOOKS_DIR/tts-stop-hook.sh"

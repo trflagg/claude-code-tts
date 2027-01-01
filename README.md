@@ -96,12 +96,13 @@ found the previous reply. Now:
   transcript. The PreToolUse hook reads only what was added after that.
 - The Stop hook does not read the transcript. It speaks the
   `last_assistant_message` that Claude Code passes to it.
-- As a backup, the last text spoken is remembered (as a hash), and the PreToolUse
-  hook will not speak it again.
+- As a backup, each session remembers the last text it spoke (as a hash), and the
+  PreToolUse hook will not speak it again.
 
-Stopping speech properly also exposed a volume problem: speech that replaced other
-speech could save the lowered music volume as the original. Only the newest speech
-now restores the volume, and the original is saved once.
+Starting and stopping speech now happens in one place, `hooks/tts-common.sh`, and
+only one hook can do it at a time. That covers two sessions finishing together, and
+a message arriving while speech is still being prepared. It also keeps the original
+music volume from being lost when new speech replaces old speech.
 
 #### If a Claude Code update breaks speech
 
@@ -113,13 +114,14 @@ notice. These are the parts that depend on Claude Code:
 | `last_assistant_message` in the Stop hook input | Final replies | Final replies go silent |
 | Transcript lines with `type: assistant` and `text` or `tool_use` content | Short updates before tool use | Updates go silent |
 | The transcript only ever growing | Finding the current turn | Updates may go silent |
+| `<task-notification>` and `<agent-message` in automatic messages | Not cutting off speech when a background agent reports in | Those messages stop speech |
 
-Each is meant to fail silent rather than repeat old text. To investigate, look at
+None of these should cause old text to repeat. To investigate, look at
 `/tmp/kokoro-hook.log`, which records the input each hook received and why it
 skipped speaking. This was last checked with Claude Code 2.1.358.
 
 Speech is shared by every session on the computer, so a new reply or message in
-one session stops speech from another.
+one session stops speech from another. Ending a session stops only its own speech.
 
 ## Configuration
 
@@ -303,6 +305,7 @@ claude-code-tts/
 ├── docs/                          # Documentation directory
 │   └── TTS_HOOK_DOCUMENTATION.md  # Detailed technical documentation
 ├── hooks/                         # Reference copies of hook scripts
+│   ├── tts-common.sh              # Shared by the hooks: start and stop speech
 │   ├── tts-stop-hook.sh           # Main TTS playback hook
 │   ├── tts-pretooluse-hook.sh     # PreToolUse narration hook
 │   ├── tts-interrupt-hook.sh      # Interrupt handler hook

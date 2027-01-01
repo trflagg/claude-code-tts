@@ -48,6 +48,8 @@ duck() {
             if [ "$ducked_vol" -lt "$MIN_DUCK_VOLUME" ]; then
                 ducked_vol="$MIN_DUCK_VOLUME"
             fi
+            # Save first: once the volume is lowered, the original is gone
+            echo "$saved" > "$VOLUME_FILE"
             set_music_volume "$ducked_vol"
             log "Ducked Apple Music from $music_vol to $ducked_vol"
         fi
@@ -57,7 +59,6 @@ duck() {
 
     # Save original volumes
     if [ -n "$saved" ]; then
-        echo "$saved" > "$VOLUME_FILE"
         log "Saved volumes: $saved"
     else
         log "No music apps to duck"

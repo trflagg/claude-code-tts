@@ -1,24 +1,15 @@
 #!/bin/bash
 # Claude Code PreToolUse TTS Hook - Reads text that appears before tool uses
 
-# Mute switch: `/tts off` creates this file, `/tts on` removes it
-if [ -f "$HOME/.claude/tts-muted" ]; then
+# shellcheck source=hooks/tts-common.sh
+. "$(dirname "$0")/tts-common.sh"
+
+# Mute switch: `/tts off` creates the file this checks, `/tts on` removes it
+if is_muted; then
   cat >/dev/null
   exit 0
 fi
-
-# Matches the speaker by its full command line. macOS lists it as "python", so
-# matching the name "kokoro-tts" finds nothing. Starting at ^ keeps this from
-# matching a shell or editor that merely mentions kokoro-tts.
-SPEAKER='^[^ ]*[Pp]ython[^ ]* [^ ]*/kokoro-tts /tmp/kokoro-'
-
-# Voice configuration - can be set via KOKORO_VOICE env var in ~/.claude/settings.json
-VOICE="${KOKORO_VOICE:-af_sky}"
-
-# Audio ducking configuration - lowers Apple Music volume while TTS plays (like Google Maps in CarPlay)
-# macOS only - uses AppleScript to control Apple Music's internal volume
-AUDIO_DUCK_ENABLED="${AUDIO_DUCK_ENABLED:-true}"
-AUDIO_DUCK_SCRIPT="__CLAUDE_TTS_PROJECT_DIR__/scripts/audio-duck.sh"
+stamp=$(current_stamp)
 
 # Debug logging
 echo "[$(date)] PreToolUse TTS hook triggered" >> /tmp/kokoro-hook.log
@@ -127,10 +118,10 @@ if echo "$claude_response" | grep -q "<!-- TTS_SUMMARY"; then
   exit 0
 fi
 
-# Session-based deduplication: compute hash of the text
-# Hash files are cleared only at SessionEnd, so deduplication lasts entire session
-text_hash=$(echo "$claude_response" | md5sum | awk '{print $1}')
-last_hash_file="/tmp/kokoro-pretool-last-hash.txt"
+# The last text spoken in this session. Kept per session, so that speech in one
+# session cannot make another forget what it already said.
+text_hash=$(text_hash "$claude_response")
+last_hash_file="/tmp/kokoro-last-spoken.$session_id"
 last_hash=$(cat "$last_hash_file" 2>/dev/null)
 
 # If we played this exact text in this session, skip (no time limit)
@@ -141,7 +132,7 @@ fi
 
 # Only proceed if we got a response and it's not empty
 if [ -n "$claude_response" ] && [ ${#claude_response} -gt 10 ]; then
-  echo "[$(date)] Sending to kokoro-tts with $VOICE voice" >> /tmp/kokoro-hook.log
+  echo "[$(date)] Sending to kokoro-tts" >> /tmp/kokoro-hook.log
   echo "[$(date)] Response length: ${#claude_response}, stripping markdown via strip_markdown.py" >> /tmp/kokoro-hook.log
 
   # Strip markdown formatting using mistune Python library
@@ -154,47 +145,7 @@ if [ -n "$claude_response" ] && [ ${#claude_response} -gt 10 ]; then
   echo "$text_hash" > "$last_hash_file"
   echo "[$(date)] Saved text hash for session-based deduplication: $text_hash" >> /tmp/kokoro-hook.log
 
-  # Save response to secure temp file
-  # Use mktemp with restrictive permissions for security
-  tmpfile=$(mktemp /tmp/kokoro-pretool-input.XXXXXX)
-  chmod 600 "$tmpfile"
-  echo "$claude_response" > "$tmpfile"
-
-  # Claim the audio before stopping the old speaker, so the old speaker's watcher
-  # does not turn the music back up while the new one talks
-  echo "starting" > /tmp/kokoro-owner
-
-  # Kill any existing TTS processes to prevent overlapping audio
-  # This ensures new narration doesn't overlap with previous TTS still playing
-  if pkill -9 -f "$SPEAKER" 2>/dev/null; then
-    echo "[$(date)] Killed existing kokoro-tts process" >> /tmp/kokoro-hook.log
-  fi
-
-  # Audio ducking: lower other audio before TTS starts
-  if [ "$AUDIO_DUCK_ENABLED" = "true" ] && [ -x "$AUDIO_DUCK_SCRIPT" ]; then
-    echo "[$(date)] Ducking audio before TTS" >> /tmp/kokoro-hook.log
-    "$AUDIO_DUCK_SCRIPT" duck
-  fi
-
-  # Run kokoro-tts in background and capture PID for audio ducking restore
-  kokoro-tts "$tmpfile" --voice "$VOICE" --stream --model "MODEL_PATH_PLACEHOLDER/kokoro-v1.0.onnx" --voices "MODEL_PATH_PLACEHOLDER/voices-v1.0.bin" >>/tmp/kokoro-hook.log 2>&1 &
-  TTS_PID=$!
-  echo "$TTS_PID" > /tmp/kokoro-owner
-  echo "[$(date)] Started kokoro-tts with PID: $TTS_PID" >> /tmp/kokoro-hook.log
-
-  # In background: wait for TTS to finish, then restore audio volume
-  if [ "$AUDIO_DUCK_ENABLED" = "true" ] && [ -x "$AUDIO_DUCK_SCRIPT" ]; then
-    (
-      while kill -0 "$TTS_PID" 2>/dev/null; do
-        sleep 0.5
-      done
-      # Newer speech may have taken over; then it restores the audio instead
-      if [ "$(cat /tmp/kokoro-owner 2>/dev/null)" = "$TTS_PID" ]; then
-        echo "[$(date)] TTS finished, restoring audio" >> /tmp/kokoro-hook.log
-        "$AUDIO_DUCK_SCRIPT" restore
-      fi
-    ) &
-  fi
+  speak "$claude_response" "$stamp" "$session_id"
 else
   echo "[$(date)] No text before tool uses, or text too short (${#claude_response} chars)" >> /tmp/kokoro-hook.log
 fi
