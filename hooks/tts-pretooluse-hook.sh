@@ -132,6 +132,9 @@ fi
 
 # Only proceed if we got a response and it's not empty
 if [ -n "$claude_response" ] && [ ${#claude_response} -gt 10 ]; then
+  # Save the hash right away, so a hook for a parallel tool call sees it
+  echo "$text_hash" > "$last_hash_file"
+
   echo "[$(date)] Sending to kokoro-tts" >> /tmp/kokoro-hook.log
   echo "[$(date)] Response length: ${#claude_response}, stripping markdown via strip_markdown.py" >> /tmp/kokoro-hook.log
 
@@ -140,10 +143,6 @@ if [ -n "$claude_response" ] && [ ${#claude_response} -gt 10 ]; then
   claude_response=$(echo "$claude_response" | uv run --project "__CLAUDE_TTS_PROJECT_DIR__" python "__CLAUDE_TTS_PROJECT_DIR__/scripts/strip_markdown.py" 2>>/tmp/kokoro-hook.log || echo "$claude_response")
 
   echo "[$(date)] Response after markdown strip (length: ${#claude_response})" >> /tmp/kokoro-hook.log
-
-  # Save the hash for session-based deduplication
-  echo "$text_hash" > "$last_hash_file"
-  echo "[$(date)] Saved text hash for session-based deduplication: $text_hash" >> /tmp/kokoro-hook.log
 
   speak "$claude_response" "$stamp" "$session_id"
 else

@@ -24,15 +24,17 @@ current_stamp() { cat "$STAMP_FILE" 2>/dev/null; }
 # same text gives the same result in every hook.
 text_hash() { echo "${1:0:5000}" | md5sum | awk '{print $1}'; }
 
-# Only one hook at a time may start or stop speech. mkdir is atomic. A lock older
-# than 2 seconds was left by a hook that was killed, so it is taken over.
+# Only one hook at a time may start or stop speech. mkdir is atomic. After waiting
+# about 2 seconds, assume the lock was left by a hook that was killed: remove it
+# and try again, so that only one of the waiting hooks gets it.
 lock() {
   local tries=0
   until mkdir "$LOCK_DIR" 2>/dev/null; do
     tries=$((tries + 1))
     if [ "$tries" -ge 40 ]; then
-      log "Taking over a lock that was left behind"
-      break
+      log "Removing a lock that was left behind"
+      rmdir "$LOCK_DIR" 2>/dev/null
+      tries=0
     fi
     sleep 0.05
   done
@@ -56,6 +58,9 @@ silence() {
   unlock
 }
 
+# Whether a hook that started with this stamp may still speak
+may_speak() { ! is_muted && [ "$(current_stamp)" = "$1" ]; }
+
 # Speak text, replacing any current speech.
 # Usage: speak <text> <stamp from when the hook started> <session id>
 speak() {
@@ -65,7 +70,7 @@ speak() {
   echo "$text" > "$tmpfile"
 
   lock
-  if is_muted || [ "$(current_stamp)" != "$stamp" ]; then
+  if ! may_speak "$stamp"; then
     log "Not speaking - told to stop while getting ready"
     unlock
     return
@@ -75,6 +80,13 @@ speak() {
   if [ "${AUDIO_DUCK_ENABLED:-true}" = "true" ] && [ -x "$AUDIO_DUCK_SCRIPT" ]; then
     duck=1
     "$AUDIO_DUCK_SCRIPT" duck
+    # Lowering the music can be slow, so check again
+    if ! may_speak "$stamp"; then
+      log "Not speaking - told to stop while lowering the music"
+      "$AUDIO_DUCK_SCRIPT" restore
+      unlock
+      return
+    fi
   fi
   kokoro-tts "$tmpfile" --voice "${KOKORO_VOICE:-af_sky}" --stream --model "MODEL_PATH_PLACEHOLDER/kokoro-v1.0.onnx" --voices "MODEL_PATH_PLACEHOLDER/voices-v1.0.bin" >>"$LOG_FILE" 2>&1 &
   pid=$!

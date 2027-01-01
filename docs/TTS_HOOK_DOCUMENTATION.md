@@ -188,8 +188,9 @@ The script performs the following steps:
 The script performs the following steps:
 
 1. **Receives hook trigger** when user submits a new prompt
-2. **Kills all running kokoro-tts processes** using `pkill -9`
-3. **Logs execution** to `/tmp/kokoro-hook.log`
+2. **Records where the new turn starts** in the transcript
+3. **Stops all speech**, including speech still being prepared, unless the message is an automatic one from a background agent
+4. **Logs execution** to `/tmp/kokoro-hook.log`
 
 **Key Features:**
 - **Instant interruption**: Uses `pkill -9` for immediate process termination
@@ -203,8 +204,8 @@ The script performs the following steps:
 
 1. **Receives hook trigger** when Claude Code session ends
 2. **Extracts session information** (session ID, termination reason)
-3. **Kills running TTS processes** using `pkill -9`
-4. **Removes temporary files** (`/tmp/kokoro-*.txt`)
+3. **Stops speech** if this session is the one speaking
+4. **Removes this session's temporary files**
 5. **Clears deduplication hashes** to reset for next session
 6. **Logs cleanup actions** to `/tmp/kokoro-hook.log`
 
