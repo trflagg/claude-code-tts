@@ -1,0 +1,11 @@
+# Private settings
+.env
+
+# Model files, downloaded by install.sh
+*.onnx
+*.onnx.bak
+voices-*.bin
+
+# Python
+.venv/
+__pycache__/
