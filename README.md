@@ -96,11 +96,15 @@ found the previous reply. Now:
   transcript. The PreToolUse hook reads only what was added after that.
 - The Stop hook does not read the transcript. It speaks the
   `last_assistant_message` that Claude Code passes to it.
+- The PreToolUse hook waits in the background, for up to about 10 seconds, until
+  Claude's text reaches the transcript. It used to look once after half a second,
+  which missed about half of the updates.
 - As a backup, each session remembers the last text it spoke (as a hash), and the
   PreToolUse hook will not speak it again.
 
 Starting and stopping speech now happens in one place, `hooks/tts-common.sh`, and
-only one hook can do it at a time. That covers two sessions finishing together, and
+only one hook can do it at a time, using a file lock (taken with perl, since macOS
+has no `flock` command). That covers two sessions finishing together, and
 a message arriving while speech is still being prepared. It also keeps the original
 music volume from being lost when new speech replaces old speech.
 

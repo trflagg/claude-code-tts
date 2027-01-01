@@ -4,7 +4,7 @@
 # id are shared too.
 
 LOG_FILE=/tmp/kokoro-hook.log
-LOCK_DIR=/tmp/kokoro-lock      # held while speech is being started or stopped
+LOCK_FILE=/tmp/kokoro-lockfile  # locked while speech is being started or stopped
 STAMP_FILE=/tmp/kokoro-stamp   # changes whenever speech is told to stop
 OWNER_FILE=/tmp/kokoro-owner   # "<pid> <session id>" of the current speech
 AUDIO_DUCK_SCRIPT="__CLAUDE_TTS_PROJECT_DIR__/scripts/audio-duck.sh"
@@ -24,32 +24,40 @@ current_stamp() { cat "$STAMP_FILE" 2>/dev/null; }
 # same text gives the same result in every hook.
 text_hash() { echo "${1:0:5000}" | md5sum | awk '{print $1}'; }
 
-# Only one hook at a time may start or stop speech. mkdir is atomic. After waiting
-# about 2 seconds, assume the lock was left by a hook that was killed: remove it
-# and try again, so that only one of the waiting hooks gets it.
+# Only one hook at a time may start or stop speech. This is a system file lock on
+# file descriptor 9, so it is released even if the hook is killed. macOS has no
+# flock command, so perl takes the lock, and this script keeps it by holding the
+# descriptor open. Anything started in the background must close it with 9>&-.
+# Fails if another hook keeps the lock for 3 seconds.
 lock() {
-  local tries=0
-  until mkdir "$LOCK_DIR" 2>/dev/null; do
-    tries=$((tries + 1))
-    if [ "$tries" -ge 40 ]; then
-      log "Removing a lock that was left behind"
-      rmdir "$LOCK_DIR" 2>/dev/null
-      tries=0
-    fi
-    sleep 0.05
-  done
-  trap unlock EXIT
+  exec 9>"$LOCK_FILE"
+  perl -e '$SIG{ALRM} = sub { exit 1 }; alarm 3; open(my $f, ">&=", 9) or exit 1; flock($f, 2) or exit 1' 2>/dev/null
 }
 
-unlock() {
-  rmdir "$LOCK_DIR" 2>/dev/null
-  trap - EXIT
+unlock() { exec 9>&-; }
+
+# Cancel speech that other hooks are still preparing
+new_stamp() { echo "$$-$RANDOM-$(date +%s)" > "$STAMP_FILE"; }
+
+# Succeeds if this text is not the last one spoken in the session, and remembers
+# it. Kept per session, so that speech in one session cannot make another forget
+# what it already said.
+claim_text() {
+  local hash file="/tmp/kokoro-last-spoken.$2" claimed=1
+  hash=$(text_hash "$1")
+  lock
+  if [ "$(cat "$file" 2>/dev/null)" != "$hash" ]; then
+    echo "$hash" > "$file"
+    claimed=0
+  fi
+  unlock
+  return $claimed
 }
 
 # Stop all speech, including speech another hook is about to start.
 silence() {
-  echo "$$-$RANDOM-$(date +%s)" > "$STAMP_FILE"
-  lock
+  new_stamp
+  lock || log "Stopping speech without the lock"
   if pkill -9 -f "$SPEAKER" 2>/dev/null; then
     log "Stopped kokoro-tts"
   fi
@@ -69,7 +77,11 @@ speak() {
   chmod 600 "$tmpfile"
   echo "$text" > "$tmpfile"
 
-  lock
+  if ! lock; then
+    log "Not speaking - other speech is taking too long to start"
+    unlock
+    return
+  fi
   if ! may_speak "$stamp"; then
     log "Not speaking - told to stop while getting ready"
     unlock
@@ -88,7 +100,7 @@ speak() {
       return
     fi
   fi
-  kokoro-tts "$tmpfile" --voice "${KOKORO_VOICE:-af_sky}" --stream --model "MODEL_PATH_PLACEHOLDER/kokoro-v1.0.onnx" --voices "MODEL_PATH_PLACEHOLDER/voices-v1.0.bin" >>"$LOG_FILE" 2>&1 &
+  kokoro-tts "$tmpfile" --voice "${KOKORO_VOICE:-af_sky}" --stream --model "MODEL_PATH_PLACEHOLDER/kokoro-v1.0.onnx" --voices "MODEL_PATH_PLACEHOLDER/voices-v1.0.bin" >>"$LOG_FILE" 2>&1 9>&- &
   pid=$!
   echo "$pid $session" > "$OWNER_FILE"
   log "Started kokoro-tts with PID: $pid"

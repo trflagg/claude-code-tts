@@ -9,6 +9,8 @@ if is_muted; then
   cat >/dev/null
   exit 0
 fi
+# An update still being prepared must not cut off this final reply
+new_stamp
 stamp=$(current_stamp)
 
 # Mode, set by `/tts summary` or `/tts handsfree`
@@ -30,7 +32,7 @@ session_id=$(echo "$input" | jq -r '.session_id')
 
 # Remember this reply so the PreToolUse hook never repeats it
 if [ -n "$last_message" ]; then
-  text_hash "$last_message" > "/tmp/kokoro-last-spoken.$session_id"
+  claim_text "$last_message" "$session_id"
 fi
 
 # The steps below expect a single line
